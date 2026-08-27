@@ -5,7 +5,7 @@ import os
 import math
 from datetime import datetime
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional, Dict
 
 app = FastAPI(title="Hacking India 26: BlackRock Challenge V1")
@@ -31,7 +31,8 @@ class Period(BaseModel):
     fixed: Optional[float] = 0.0
     extra: Optional[float] = 0.0
 
-    @validator('start', 'end')
+    @classmethod
+    @field_validator('start', 'end')
     def validate_dates(cls, v):
         parse_date(v)  # ensures validity
         return v
@@ -119,45 +120,44 @@ def validate_and_enrich_transactions(
 
     # Rule: total remanent must not exceed 10% of wage
     max_remanent = wage * 0.10 if wage > 0 else float("inf")
-    total_remanent = sum(tx.remanent for tx in enriched)
 
     for tx in enriched:
         key = (tx.date, tx.amount)
 
         if tx.amount < 0:
-            invalid.append({**tx.dict(), "message": "Negative amounts are not allowed"})
+            invalid.append({**tx.model_dump(), "message": "Negative amounts are not allowed"})
         elif key in seen:
-            invalid.append({**tx.dict(), "message": "Duplicate transaction"})
+            invalid.append({**tx.model_dump(), "message": "Duplicate transaction"})
         else:
             seen.add(key)
             valid.append(tx)
 
+    total_remanent = sum(tx.remanent for tx in valid)
+
     # If total remanent exceeds wage threshold, mark all as invalid
     if total_remanent > max_remanent:
-        invalid.extend([{**tx.dict(), "message": f"Total remanent {total_remanent} exceeds 10% of wage ({max_remanent})"} for tx in valid])
+        invalid.extend([{**tx.model_dump(), "message": f"Total remanent {total_remanent} exceeds 10% of wage ({max_remanent})"} for tx in valid])
         valid = []
 
     return {"valid": valid, "invalid": invalid}
 
 
-def process_remanent_logic(tx_date: str, tx_amount: float, q_list: List[Period], p_list: List[Period]) -> float:
+def process_remanent_logic(tx_dt: datetime, tx_amount: float, parsed_q: List[Dict], parsed_p: List[Dict]) -> float:
     """Applies Q override and P addition logic for remanent (returns only)."""
-    tx_dt = datetime.strptime(tx_date, "%Y-%m-%d %H:%M:%S")
-
     # Step 1: Rounding
     ceiling = math.ceil(tx_amount / 100) * 100
     rem = round(ceiling - tx_amount, 2)
 
     # Step 2: Q Override (latest start wins)
-    matching_q = [q for q in q_list if datetime.strptime(q.start, "%Y-%m-%d %H:%M:%S") <= tx_dt <= datetime.strptime(q.end, "%Y-%m-%d %H:%M:%S")]
+    matching_q = [q for q in parsed_q if q['start_dt'] <= tx_dt <= q['end_dt']]
     if matching_q:
-        matching_q.sort(key=lambda x: x.start, reverse=True)
-        rem = matching_q[0].fixed
+        matching_q.sort(key=lambda x: x['start_str'], reverse=True)
+        rem = matching_q[0]['fixed']
 
     # Step 3: P Addition
-    for p in p_list:
-        if datetime.strptime(p.start, "%Y-%m-%d %H:%M:%S") <= tx_dt <= datetime.strptime(p.end, "%Y-%m-%d %H:%M:%S"):
-            rem += p.extra
+    for p in parsed_p:
+        if p['start_dt'] <= tx_dt <= p['end_dt']:
+            rem += p['extra']
 
     return rem
 # ---------------------------------------------------------
@@ -188,23 +188,28 @@ def filter_transactions(req: FilterRequest):
 
     valid, invalid = [], result["invalid"]
 
+    # Pre-parse K, Q, P periods for performance
+    parsed_k = [{'start_dt': parse_date(k.start), 'end_dt': parse_date(k.end)} for k in req.k]
+    parsed_q = [{'start_dt': parse_date(q.start), 'end_dt': parse_date(q.end), 'start_str': q.start, 'fixed': q.fixed} for q in req.q]
+    parsed_p = [{'start_dt': parse_date(p.start), 'end_dt': parse_date(p.end), 'extra': p.extra} for p in req.p]
+
     # Step 2: Apply k-period filtering + Q/P remanent logic
     for tx in result["valid"]:
         tx_dt = parse_date(tx.date)
-        in_k = any(parse_date(k.start) <= tx_dt <= parse_date(k.end) for k in req.k)
+        in_k = any(k['start_dt'] <= tx_dt <= k['end_dt'] for k in parsed_k)
 
         if in_k:
             # Apply Q/P rules if transaction date falls in those ranges
-            rem = process_remanent_logic(tx.date, tx.amount, req.q, req.p)
+            rem = process_remanent_logic(tx_dt, tx.amount, parsed_q, parsed_p)
 
             valid.append({
-                **tx.dict(),
+                **tx.model_dump(),
                 "inKPeriod": True,
                 "remanent": rem
             })
         else:
             invalid.append({
-                **tx.dict(),
+                **tx.model_dump(),
                 "message": "Transaction does not fall within any k-period"
             })
 
@@ -216,15 +221,20 @@ def calculate_returns(req: ReturnsRequest, rate: float, is_nps: bool):
     validation_result = validate_and_enrich_transactions([
         SimpleTransaction(date=tx.date, amount=tx.amount)
         for tx in req.transactions
-    ])
+    ], wage=req.wage)
     valid_transactions = validation_result["valid"]
+
+    # Pre-parse K, Q, P periods for performance
+    parsed_k = [{'start_dt': parse_date(k.start), 'end_dt': parse_date(k.end), 'start_str': k.start, 'end_str': k.end} for k in req.k]
+    parsed_q = [{'start_dt': parse_date(q.start), 'end_dt': parse_date(q.end), 'start_str': q.start, 'fixed': q.fixed} for q in req.q]
+    parsed_p = [{'start_dt': parse_date(p.start), 'end_dt': parse_date(p.end), 'extra': p.extra} for p in req.p]
 
     # Step 2: Apply k-period filtering + Q/P remanent logic
     filtered_transactions = []
     for tx in valid_transactions:
         tx_dt = parse_date(tx.date)
-        if any(parse_date(k.start) <= tx_dt <= parse_date(k.end) for k in req.k):
-            rem = process_remanent_logic(tx.date, tx.amount, req.q, req.p)
+        if any(k['start_dt'] <= tx_dt <= k['end_dt'] for k in parsed_k):
+            rem = process_remanent_logic(tx_dt, tx.amount, parsed_q, parsed_p)
             filtered_transactions.append(
                 Transaction(
                     date=tx.date,
@@ -240,6 +250,9 @@ def calculate_returns(req: ReturnsRequest, rate: float, is_nps: bool):
     years = 60 - req.age if req.age < 60 else 5
     annual_income = req.wage * 12
 
+    nominal_factor = (1 + rate) ** years
+    real_factor = (1 + (req.inflation / 100)) ** years
+
     for tx in filtered_transactions:
         processed_txs.append({
             "dt": parse_date(tx.date),
@@ -247,12 +260,12 @@ def calculate_returns(req: ReturnsRequest, rate: float, is_nps: bool):
         })
 
     savings_by_dates = []
-    for k in req.k:
-        k_s, k_e = parse_date(k.start), parse_date(k.end)
+    for k in parsed_k:
+        k_s, k_e = k['start_dt'], k['end_dt']
         k_sum = sum(t['rem'] for t in processed_txs if k_s <= t['dt'] <= k_e)
 
-        nominal_fv = k_sum * ((1 + rate) ** years)
-        real_fv = nominal_fv / ((1 + (req.inflation / 100)) ** years)
+        nominal_fv = k_sum * nominal_factor
+        real_fv = nominal_fv / real_factor
 
         tax_benefit = 0
         if is_nps:
@@ -260,8 +273,8 @@ def calculate_returns(req: ReturnsRequest, rate: float, is_nps: bool):
             tax_benefit = calculate_tax(annual_income) - calculate_tax(annual_income - deduction)
 
         savings_by_dates.append({
-            "start": k.start,
-            "end": k.end,
+            "start": k['start_str'],
+            "end": k['end_str'],
             "amount": round(k_sum, 2),
             "profit": round(real_fv - k_sum, 2),
             "taxBenefit": round(tax_benefit, 2)

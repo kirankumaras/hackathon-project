@@ -3,7 +3,7 @@
 # Command: pytest test/test_validator.py
 
 import pytest
-from app.main import validate_and_enrich_transactions, SimpleTransaction
+from main import validate_and_enrich_transactions, SimpleTransaction
 
 def test_negative_amount():
     txs = [SimpleTransaction(date="2021-10-01 20:15:00", amount=-500)]
@@ -24,6 +24,6 @@ def test_remanent_exceeds_wage_cap():
         SimpleTransaction(date="2021-10-01 20:15:00", amount=9999),
         SimpleTransaction(date="2021-10-02 20:15:00", amount=8888),
     ]
-    result = validate_and_enrich_transactions(txs, wage=10000)
+    result = validate_and_enrich_transactions(txs, wage=100)
     assert len(result["valid"]) == 0
     assert all("exceeds" in tx["message"] for tx in result["invalid"])

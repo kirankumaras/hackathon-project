@@ -3,7 +3,7 @@
 # Command: pytest test/test_returns.py
 
 import pytest
-from app.main import calculate_returns, ReturnsRequest, SimpleTransaction, Period
+from main import calculate_returns, ReturnsRequest, SimpleTransaction, Period
 
 def test_returns_with_q_and_p_logic():
     req = ReturnsRequest(

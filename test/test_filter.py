@@ -3,7 +3,7 @@
 # Command: pytest test/test_filter.py
 
 import pytest
-from app.main import filter_transactions, FilterRequest, SimpleTransaction, Period
+from main import filter_transactions, FilterRequest, SimpleTransaction, Period
 
 def test_filter_in_k_period():
     req = FilterRequest(
