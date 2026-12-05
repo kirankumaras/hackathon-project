@@ -8,7 +8,7 @@ Production-grade FastAPI service implementing automated retirement micro-savings
 hackathon-project/
 ├── .github/
 │   └── workflows/
-│       └── docker-push.yml    # CI/CD workflow for Docker Hub
+│       └── docker-push.yml    # CI/CD: single build -> pytest -> push to Docker Hub
 ├── test/                      # Automated unit, integration & functional tests
 │   ├── test_filter.py
 │   ├── test_returns.py
@@ -17,64 +17,100 @@ hackathon-project/
 ├── Dockerfile                 # Production container image definition
 ├── compose.yaml               # Local development Docker Compose setup
 ├── requirements.txt           # Runtime Python dependencies
-└── README.md                  # Setup, usage, and testing documentation
+├── .gitignore                 # Ignored bytecode, caches, virtualenvs, and OS files
+└── README.md                  # Setup, usage, testing, and cleanup documentation
 ```
 
 ## Architecture & Algorithmic Complexity
 
 To support constraints up to $n, q, p, k < 10^6$:
-- **Timestamp parsing**: Strict `YYYY-MM-DD HH:mm:ss` validation converted to integer second keys.
+- **Timestamp parsing**: Strict `YYYY-MM-DD HH:mm:ss` validation converted to monotonic integer second keys.
 - **`q` period overrides**: Sweep-line with a max-heap keyed by `(latest start, earliest input index)` in $O((n + q) \log q)$.
 - **`p` period additions**: Sweep-line start/end event accumulation using scaled integer arithmetic (zero floating-point drift) in $O((n + p) \log p)$.
 - **`k` period evaluation**: Interval merging + binary search for membership (`/transactions:filter`) and sorted prefix sums + binary search for range totals (`/returns:nps`, `/returns:index`) in $O((n + k) \log(n + k))$.
 
-## Dependencies
-
-Runtime dependencies in `requirements.txt`:
-- `fastapi` — REST API framework and OpenAPI schema generation
-- `pydantic` (v2) — Request/response validation
-- `uvicorn[standard]` — ASGI server
-- `psutil` — Process memory metrics for `/performance`
-
-Test dependencies (installed automatically in the Docker image):
-- `pytest` — Test runner
-- `httpx` — Required by FastAPI `TestClient`
-
-## Running the Project
+## Prerequisites & Dependencies
 
 ### Prerequisites
-- Docker and Docker Compose (or Python 3.11+ for local execution)
+- **Docker** and **Docker Compose** (recommended), or
+- **Python 3.11+** for running locally without Docker
 
-### Option 1: Docker Build & Run (Challenge Standard)
+### Dependencies
+- **Runtime** (`requirements.txt`): `fastapi`, `pydantic` (v2), `uvicorn[standard]`, `psutil`
+- **Testing** (preinstalled in the Docker image): `pytest`, `httpx`
+
+---
+
+## Step-by-Step Setup & Running
+
+### Option 1: Clone & Build Locally (Challenge Standard)
 
 ```bash
+# 1. Clone the repository
+git clone https://github.com/kirankumaras/hackathon-project.git
+cd hackathon-project
+
+# 2. Build image using challenge naming convention
 docker build -t blk-hacking-ind-kiran-as .
-docker run -d -p 5477:5477 blk-hacking-ind-kiran-as
+
+# 3. Run automated tests inside the built image
+docker run --rm blk-hacking-ind-kiran-as pytest -v test/
+
+# 4a. Start API in foreground (auto-removes container on Ctrl+C)
+docker run --rm --name blk-api -p 5477:5477 blk-hacking-ind-kiran-as
+
+# 4b. Or start API in background (detached)
+docker run -d --name blk-api -p 5477:5477 blk-hacking-ind-kiran-as
+docker logs -f blk-api
 ```
 
-### Option 2: Docker Compose (Development with Hot Reload)
+### Option 2: Run Prebuilt Image from Docker Hub (No Clone Required)
 
 ```bash
-docker compose up --build
-```
-
-### Option 3: Prebuilt Image from Docker Hub
-
-```bash
+# 1. Pull latest verified image
 docker pull kirankumaras/hackathon-docker:latest
-docker run -p 5477:5477 kirankumaras/hackathon-docker:latest
+
+# 2. Run automated tests
+docker run --rm kirankumaras/hackathon-docker:latest pytest -v test/
+
+# 3a. Start API in foreground (auto-removes container on Ctrl+C)
+docker run --rm --name hackathon-api -p 5477:5477 kirankumaras/hackathon-docker:latest
+
+# 3b. Or start API in background (detached)
+docker run -d --name hackathon-api -p 5477:5477 kirankumaras/hackathon-docker:latest
+docker logs -f hackathon-api
 ```
 
-### Option 4: Local Python Environment
+### Option 3: Docker Compose (Development with Hot Reload — Requires Clone)
 
 ```bash
+# From the cloned repository directory:
+docker compose up --build
+
+# Stop and remove Compose containers/networks
+docker compose down
+```
+
+### Option 4: Local Python Environment (Without Docker — Requires Clone)
+
+```bash
+# Create and activate virtual environment (optional)
+python -m venv .venv
+# Windows PowerShell: .\.venv\Scripts\Activate.ps1
+# Linux/macOS:        source .venv/bin/activate
+
+# Install dependencies and start server
 pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 5477
 ```
 
-The API will be available at `http://localhost:5477` (interactive Swagger docs at `http://localhost:5477/docs`).
+Once running, the API is available at:
+- **Base URL**: `http://localhost:5477`
+- **Interactive Swagger UI**: `http://localhost:5477/docs`
 
-## API Endpoints
+---
+
+## API Endpoints & Sample Requests
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
@@ -85,29 +121,129 @@ The API will be available at `http://localhost:5477` (interactive Swagger docs a
 | `POST` | `/blackrock/challenge/v1/returns:index` | Compute inflation-adjusted NIFTY 50 Index returns (14.49% p.a.) |
 | `GET` | `/blackrock/challenge/v1/performance` | Report uptime (`HH:mm:ss.SSS`), memory usage (`MB`), and active thread count |
 
+### Sample Payloads (Insomnia / Postman / Swagger)
+
+#### 1. `POST /blackrock/challenge/v1/transactions:parse`
+```json
+[
+  {"date": "2023-10-12 20:15:30", "amount": 250},
+  {"date": "2023-02-28 15:49:20", "amount": 375},
+  {"date": "2023-07-01 21:59:00", "amount": 620},
+  {"date": "2023-12-17 08:09:45", "amount": 480}
+]
+```
+
+#### 2. `POST /blackrock/challenge/v1/transactions:validator`
+```json
+{
+  "wage": 50000,
+  "transactions": [
+    {"date": "2023-01-15 10:30:00", "amount": 2000, "ceiling": 300, "remanent": 50},
+    {"date": "2023-03-20 14:45:00", "amount": 3500, "ceiling": 400, "remanent": 70},
+    {"date": "2023-06-10 09:15:00", "amount": 1500, "ceiling": 200, "remanent": 30},
+    {"date": "2023-07-10 09:15:00", "amount": -250, "ceiling": 200, "remanent": 30}
+  ]
+}
+```
+
+#### 3. `POST /blackrock/challenge/v1/transactions:filter`
+```json
+{
+  "q": [{"fixed": 0, "start": "2023-07-01 00:00:00", "end": "2023-07-31 23:59:59"}],
+  "p": [{"extra": 30, "start": "2023-10-01 00:00:00", "end": "2023-12-31 23:59:59"}],
+  "k": [{"start": "2023-01-01 00:00:00", "end": "2023-12-31 23:59:59"}],
+  "wage": 50000,
+  "transactions": [
+    {"date": "2023-02-28 15:49:20", "amount": 375},
+    {"date": "2023-07-15 10:30:00", "amount": 620},
+    {"date": "2023-10-12 20:15:30", "amount": 250},
+    {"date": "2023-10-12 20:15:30", "amount": 250},
+    {"date": "2023-12-17 08:09:45", "amount": -480}
+  ]
+}
+```
+
+#### 4 & 5. `POST /blackrock/challenge/v1/returns:nps` and `POST /blackrock/challenge/v1/returns:index`
+```json
+{
+  "age": 29,
+  "wage": 50000,
+  "inflation": 5.5,
+  "q": [{"fixed": 0, "start": "2023-07-01 00:00:00", "end": "2023-07-31 23:59:59"}],
+  "p": [{"extra": 25, "start": "2023-10-01 08:00:00", "end": "2023-12-31 19:59:59"}],
+  "k": [
+    {"start": "2023-01-01 00:00:00", "end": "2023-12-31 23:59:59"},
+    {"start": "2023-03-01 00:00:00", "end": "2023-11-30 23:59:59"}
+  ],
+  "transactions": [
+    {"date": "2023-02-28 15:49:20", "amount": 375},
+    {"date": "2023-07-01 21:59:00", "amount": 620},
+    {"date": "2023-10-12 20:15:30", "amount": 250},
+    {"date": "2023-12-17 08:09:45", "amount": 480},
+    {"date": "2023-12-17 08:09:45", "amount": -10}
+  ]
+}
+```
+
+#### 6. `GET /blackrock/challenge/v1/performance`
+No request body required.
+
+---
+
 ## Running Tests
 
 ### Inside Docker (Recommended)
 
 ```bash
-docker build -t blk-hacking-ind-kiran-as .
+# Run full test suite
 docker run --rm blk-hacking-ind-kiran-as pytest -v test/
+
+# Or using the Docker Hub image
+docker run --rm kirankumaras/hackathon-docker:latest pytest -v test/
 ```
 
-### Locally
+### Locally (Without Docker)
 
 ```bash
 pip install pytest httpx
 pytest -v test/
+
+# Run individual suites
+pytest -v test/test_validator.py
+pytest -v test/test_filter.py
+pytest -v test/test_returns.py
 ```
 
-Run individual suites:
+---
+
+## Stopping & Cleaning Up Docker
+
 ```bash
-pytest test/test_validator.py
-pytest test/test_filter.py
-pytest test/test_returns.py
+# 1. Check running or exited containers
+docker ps -a
+
+# 2. Stop and remove container(s)
+docker rm -f hackathon-api      # or blk-api / <container-id>
+
+# 3. Remove image(s)
+docker rmi kirankumaras/hackathon-docker:latest
+# docker rmi blk-hacking-ind-kiran-as:latest
+
+# 4. Prune build cache and clear Docker Desktop build history
+docker builder prune --all --force
+docker buildx history rm --all
+
+# 5. Verify clean state
+docker ps -a
+docker images
+docker buildx history ls
 ```
+
+---
 
 ## CI/CD Pipeline
 
-[.github/workflows/docker-push.yml](.github/workflows/docker-push.yml) automatically builds and pushes `hackathon-docker:latest` to Docker Hub on pushes to `main`.
+[.github/workflows/docker-push.yml](.github/workflows/docker-push.yml) runs automatically on pushes to `main`:
+1. Builds the Docker image once from `Dockerfile`.
+2. Runs the full `pytest -v test/` suite inside the built image.
+3. Logs into Docker Hub and pushes `kirankumaras/hackathon-docker:latest` only if all tests pass.
