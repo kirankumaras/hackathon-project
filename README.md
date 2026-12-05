@@ -56,12 +56,17 @@ docker build -t blk-hacking-ind-kiran-as .
 # 3. Run automated tests inside the built image
 docker run --rm blk-hacking-ind-kiran-as pytest -v test/
 
-# 4a. Start API in foreground (auto-removes container on Ctrl+C)
+# 4a. Start API in foreground (stops & auto-removes container on Ctrl+C)
 docker run --rm --name blk-api -p 5477:5477 blk-hacking-ind-kiran-as
 
-# 4b. Or start API in background (detached)
+# 4b. Or start API in background (detached — Ctrl+C does NOT stop it)
 docker run -d --name blk-api -p 5477:5477 blk-hacking-ind-kiran-as
-docker logs -f blk-api
+docker logs -f blk-api              # Ctrl+C only exits log view
+
+# 5. Teardown in order (project container -> project image only)
+docker stop blk-api                 # Stop running container (if started with -d)
+docker rm blk-api                   # Remove container (or combine: docker rm -f blk-api)
+docker rmi blk-hacking-ind-kiran-as # Remove local image
 ```
 
 ### Option 2: Run Prebuilt Image from Docker Hub (No Clone Required)
@@ -73,12 +78,17 @@ docker pull kirankumaras/hackathon-docker:latest
 # 2. Run automated tests
 docker run --rm kirankumaras/hackathon-docker:latest pytest -v test/
 
-# 3a. Start API in foreground (auto-removes container on Ctrl+C)
+# 3a. Start API in foreground (stops & auto-removes container on Ctrl+C)
 docker run --rm --name hackathon-api -p 5477:5477 kirankumaras/hackathon-docker:latest
 
-# 3b. Or start API in background (detached)
+# 3b. Or start API in background (detached — Ctrl+C does NOT stop it)
 docker run -d --name hackathon-api -p 5477:5477 kirankumaras/hackathon-docker:latest
-docker logs -f hackathon-api
+docker logs -f hackathon-api        # Ctrl+C only exits log view
+
+# 4. Teardown in order (project container -> project image only)
+docker stop hackathon-api                        # Stop running container (if started with -d)
+docker rm hackathon-api                          # Remove container (or combine: docker rm -f hackathon-api)
+docker rmi kirankumaras/hackathon-docker:latest  # Remove downloaded image
 ```
 
 ### Option 3: Docker Compose (Development with Hot Reload — Requires Clone)
@@ -218,25 +228,32 @@ pytest -v test/test_returns.py
 
 ## Stopping & Cleaning Up Docker
 
+### Project-Only Cleanup (Safe — Does Not Affect Other Projects)
+
 ```bash
 # 1. Check running or exited containers
 docker ps -a
 
-# 2. Stop and remove container(s)
-docker rm -f hackathon-api      # or blk-api / <container-id>
+# 2. Stop and remove this project's container(s)
+docker stop hackathon-api        # or blk-api / <container-id>
+docker rm hackathon-api          # (or combine: docker rm -f hackathon-api)
 
-# 3. Remove image(s)
+# 3. Remove this project's image(s)
 docker rmi kirankumaras/hackathon-docker:latest
 # docker rmi blk-hacking-ind-kiran-as:latest
 
-# 4. Prune build cache and clear Docker Desktop build history
+# 4. (Optional) Remove only this project's specific build record from Docker Desktop
+docker buildx history ls
+docker buildx history rm <build-id>
+```
+
+### Optional: Global Build Cache Cleanup
+
+> **Warning:** The commands below clear build cache and build history across **all** Docker projects on your machine (existing tagged images from other projects are kept, but their next builds will not reuse cached layers).
+
+```bash
 docker builder prune --all --force
 docker buildx history rm --all
-
-# 5. Verify clean state
-docker ps -a
-docker images
-docker buildx history ls
 ```
 
 ---
